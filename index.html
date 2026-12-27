@@ -34,7 +34,8 @@ input[type=number]{width:100%;min-width:0;background:var(--panel2);border:1px so
  <div class="sub">Registra cada serie y consulta tu progreso. Los datos se guardan en este dispositivo.</div>
 </header>
 <nav class="tabs">
- <button class="tab active" id="tabWorkout" type="button">Entrenamiento</button>
+ <button class="tab active" id="tabWorkout" type="button">Gimnasio</button>
+ <button class="tab" id="tabRunning" type="button">Running</button>
  <button class="tab" id="tabHistory" type="button">Historial</button>
 </nav>
 <section id="workoutView">
@@ -48,6 +49,28 @@ input[type=number]{width:100%;min-width:0;background:var(--panel2);border:1px so
   <button type="submit">Añadir</button>
  </form>
 </section>
+<section id="runningView" hidden>
+ <div class="toolbar">
+  <input class="date" id="runDate" type="date" aria-label="Fecha de la carrera">
+ </div>
+ <form id="runForm" class="card">
+  <h2 style="font-size:18px;margin:0 0 14px">Registrar carrera</h2>
+  <label class="muted" for="runDistance">Distancia (km)</label>
+  <input class="text-input" id="runDistance" type="number" min="0.01" max="1000" step="0.01" inputmode="decimal" placeholder="Ej. 5,00" required style="width:100%;margin:6px 0 14px">
+  <label class="muted">Tiempo total</label>
+  <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:6px 0 14px">
+   <div><input class="text-input" id="runHours" type="number" min="0" max="99" step="1" inputmode="numeric" placeholder="0" style="width:100%;text-align:center"><div class="muted" style="text-align:center;margin-top:4px">Horas</div></div>
+   <div><input class="text-input" id="runMinutes" type="number" min="0" max="59" step="1" inputmode="numeric" placeholder="30" style="width:100%;text-align:center"><div class="muted" style="text-align:center;margin-top:4px">Minutos</div></div>
+   <div><input class="text-input" id="runSeconds" type="number" min="0" max="59" step="1" inputmode="numeric" placeholder="0" style="width:100%;text-align:center"><div class="muted" style="text-align:center;margin-top:4px">Segundos</div></div>
+  </div>
+  <label class="muted" for="runNotes">Notas (opcional)</label>
+  <input class="text-input" id="runNotes" maxlength="180" placeholder="Sensaciones, recorrido..." style="width:100%;margin:6px 0 14px">
+  <div id="pacePreview" class="notice" style="margin-bottom:12px">Introduce distancia y tiempo para calcular tu ritmo medio.</div>
+  <button type="submit" style="width:100%">Guardar carrera</button>
+ </form>
+ <h2 style="font-size:18px;margin:22px 2px 8px">Carreras de esta fecha</h2>
+ <div id="runDayList"></div>
+</section>
 <section id="historyView" hidden>
  <div class="notice">El historial muestra los días que tienen entrenamientos guardados en este navegador.</div>
  <div id="historyList"></div>
@@ -60,15 +83,20 @@ input[type=number]{width:100%;min-width:0;background:var(--panel2);border:1px so
 <footer class="footer">Uso personal. Los registros se almacenan localmente en este navegador, no en GitHub. Exporta una copia periódicamente y antes de cambiar de móvil o navegador.</footer>
 </main>
 <script>
-const KEY='mi-entrenamiento-v2';
+const KEY='mi-entrenamiento-v2', RUN_KEY='mi-running-v1';
 const $=s=>document.querySelector(s);
-let all={};
+let all={}, runs={};
 try{all=JSON.parse(localStorage.getItem(KEY)||'{}')||{}}catch(e){all={}}
+try{runs=JSON.parse(localStorage.getItem(RUN_KEY)||'{}')||{}}catch(e){runs={}}
 const today=()=>{const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`};
 $('#workoutDate').value=today();
+$('#runDate').value=today();
 const day=()=>$('#workoutDate').value;
 const exercises=()=>all[day()]||[];
-function persist(){localStorage.setItem(KEY,JSON.stringify(all))}
+function persist(){localStorage.setItem(KEY,JSON.stringify(all));localStorage.setItem(RUN_KEY,JSON.stringify(runs))}
+function runItems(){return runs[$('#runDate').value]||[]}
+function fmtPace(secondsPerKm){if(!Number.isFinite(secondsPerKm)||secondsPerKm<=0)return '—';const m=Math.floor(secondsPerKm/60),s=Math.round(secondsPerKm%60);return `${m}:${String(s).padStart(2,'0')} min/km`}
+function durationText(total){const h=Math.floor(total/3600),m=Math.floor((total%3600)/60),s=total%60;return [h?`${h} h`:null,m?`${m} min`:null,`${s} s`].filter(Boolean).join(' ')}
 function save(){all[day()]=exercises();persist();render()}
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function render(){
@@ -91,16 +119,25 @@ function render(){
  </article>`).join('');
 }
 function showTab(which){
- const workout=which==='workout';
- $('#workoutView').hidden=!workout;$('#historyView').hidden=workout;
- $('#tabWorkout').classList.toggle('active',workout);$('#tabHistory').classList.toggle('active',!workout);
- if(!workout)renderHistory();
+ const workout=which==='workout',running=which==='running',history=which==='history';
+ $('#workoutView').hidden=!workout;$('#runningView').hidden=!running;$('#historyView').hidden=!history;
+ $('#tabWorkout').classList.toggle('active',workout);$('#tabRunning').classList.toggle('active',running);$('#tabHistory').classList.toggle('active',history);
+ if(running)renderRuns();if(history)renderHistory();
+}
+function renderRuns(){
+ const list=$('#runDayList'),items=runItems();
+ if(!items.length){list.innerHTML='<div class="card empty">No hay carreras registradas en esta fecha.</div>';return}
+ list.innerHTML=items.map((r,i)=>`<article class="card"><div class="exercise-head"><div><div class="exercise-name">${Number(r.distance).toLocaleString('es-ES',{maximumFractionDigits:2})} km</div><div class="muted">${durationText(r.duration)} · Ritmo ${fmtPace(r.duration/Number(r.distance))} /km</div></div><button class="delete" type="button" data-del-run="${i}">Eliminar</button></div>${r.notes?`<div class="history-detail" style="margin-top:10px">${esc(r.notes)}</div>`:''}</article>`).join('');
+}
+function updatePacePreview(){
+ const distance=Number($('#runDistance').value),h=Number($('#runHours').value||0),m=Number($('#runMinutes').value||0),s=Number($('#runSeconds').value||0),total=h*3600+m*60+s;
+ $('#pacePreview').textContent=distance>0&&total>0?`Ritmo medio estimado: ${fmtPace(total/distance)} min/km`:'Introduce distancia y tiempo para calcular tu ritmo medio.';
 }
 function renderHistory(){
- const dates=Object.keys(all).filter(d=>Array.isArray(all[d])&&all[d].length).sort().reverse();
+ const dates=[...new Set([...Object.keys(all).filter(d=>Array.isArray(all[d])&&all[d].length),...Object.keys(runs).filter(d=>Array.isArray(runs[d])&&runs[d].length)])].sort().reverse();
  $('#historyList').innerHTML=dates.length?dates.map(d=>{
-  const count=all[d].length,sets=all[d].reduce((n,e)=>n+e.sets.length,0);
-  return `<div class="history-item"><div><div class="history-date">${new Date(d+'T12:00:00').toLocaleDateString('es-ES',{weekday:'short',day:'numeric',month:'long',year:'numeric'})}</div><div class="history-detail">${count} ejercicios · ${sets} series</div></div><button class="secondary" data-open-date="${d}" type="button">Abrir</button></div>`;
+  const count=all[d]?.length||0,sets=(all[d]||[]).reduce((n,e)=>n+e.sets.length,0),runCount=runs[d]?.length||0;
+  return `<div class="history-item"><div><div class="history-date">${new Date(d+'T12:00:00').toLocaleDateString('es-ES',{weekday:'short',day:'numeric',month:'long',year:'numeric'})}</div><div class="history-detail">${count?`${count} ejercicios · ${sets} series`:''}${count&&runCount?' · ':''}${runCount?`${runCount} carreras`:''}</div></div><button class="secondary" data-open-date="${d}" type="button">Abrir</button></div>`;
  }).join(''):'<div class="card empty">Todavía no hay entrenamientos guardados.</div>';
 }
 $('#addForm').addEventListener('submit',e=>{
@@ -126,13 +163,24 @@ $('#clearDay').addEventListener('click',()=>{
  delete all[day()];persist();render();
 });
 $('#tabWorkout').addEventListener('click',()=>showTab('workout'));
+$('#tabRunning').addEventListener('click',()=>showTab('running'));
 $('#tabHistory').addEventListener('click',()=>showTab('history'));
+$('#runForm').addEventListener('submit',e=>{
+ e.preventDefault();const distance=Number($('#runDistance').value),duration=Number($('#runHours').value||0)*3600+Number($('#runMinutes').value||0)*60+Number($('#runSeconds').value||0);
+ if(!(distance>0)||!(duration>0)){alert('Introduce una distancia y un tiempo mayores que cero.');return}
+ const d=$('#runDate').value;runs[d]=runs[d]||[];runs[d].push({distance,duration,notes:$('#runNotes').value.trim()});persist();
+ $('#runDistance').value='';$('#runHours').value='';$('#runMinutes').value='';$('#runSeconds').value='';$('#runNotes').value='';updatePacePreview();renderRuns();
+});
+['runDistance','runHours','runMinutes','runSeconds'].forEach(id=>$('#'+id).addEventListener('input',updatePacePreview));
+$('#runDate').addEventListener('change',renderRuns);
+$('#runDayList').addEventListener('click',e=>{const b=e.target.closest('[data-del-run]');if(!b)return;const d=$('#runDate').value;runs[d].splice(+b.dataset.delRun,1);if(!runs[d].length)delete runs[d];persist();renderRuns()});
 $('#historyList').addEventListener('click',e=>{
  const b=e.target.closest('[data-open-date]');if(!b)return;
- $('#workoutDate').value=b.dataset.openDate;showTab('workout');render();
+ const d=b.dataset.openDate;$('#workoutDate').value=d;$('#runDate').value=d;
+ if((runs[d]||[]).length && !(all[d]||[]).length)showTab('running');else showTab('workout');render();renderRuns();
 });
 $('#exportBtn').addEventListener('click',()=>{
- const blob=new Blob([JSON.stringify(all,null,2)],{type:'application/json'});
+ const blob=new Blob([JSON.stringify({gym:all,running:runs},null,2)],{type:'application/json'});
  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='mis-entrenamientos-copia.json';a.click();URL.revokeObjectURL(a.href);
 });
 $('#importBtn').addEventListener('click',()=>$('#importFile').click());
@@ -140,11 +188,12 @@ $('#importFile').addEventListener('change',async e=>{
  const file=e.target.files[0];if(!file)return;
  try{const parsed=JSON.parse(await file.text());if(!parsed||typeof parsed!=='object'||Array.isArray(parsed))throw Error();
   if(!confirm('La importación sustituirá los datos actuales de esta app. ¿Continuar?'))return;
-  all=parsed;persist();render();renderHistory();alert('Copia importada correctamente.');
+  if(parsed.gym&&parsed.running){all=parsed.gym;runs=parsed.running}else{all=parsed;runs={}}
+  persist();render();renderRuns();renderHistory();alert('Copia importada correctamente.');
  }catch(err){alert('No se ha podido leer el archivo. Comprueba que sea una copia exportada desde esta app.')}
  e.target.value='';
 });
 if('serviceWorker' in navigator && location.protocol.startsWith('http'))navigator.serviceWorker.register('./sw.js').catch(()=>{});
-render();
+render();renderRuns();updatePacePreview();
 </script>
 </body></html>
